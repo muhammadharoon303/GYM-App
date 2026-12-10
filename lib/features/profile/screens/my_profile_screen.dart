@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/user_profile_service.dart';
 
 class MyProfileData {
   String username;
@@ -8,6 +13,7 @@ class MyProfileData {
   String age;
   String weight;
   String height;
+  String? photoUrl;
 
   MyProfileData({
     required this.username,
@@ -16,6 +22,7 @@ class MyProfileData {
     required this.age,
     required this.weight,
     required this.height,
+    this.photoUrl,
   });
 }
 
@@ -43,17 +50,31 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
   late TextEditingController weightController;
   late TextEditingController heightController;
 
+  final ImagePicker _picker = ImagePicker();
+
+  String? _selectedPhotoUrl;
+  bool _isUploadingPhoto = false;
+  bool _isPickingPhoto = false;
+
   @override
   void initState() {
     super.initState();
+
     isEditing = widget.startInEditMode;
+    _selectedPhotoUrl = widget.initialData.photoUrl;
+
     usernameController = TextEditingController(
       text: widget.initialData.username,
     );
+
     emailController = TextEditingController(text: widget.initialData.email);
+
     genderController = TextEditingController(text: widget.initialData.gender);
+
     ageController = TextEditingController(text: widget.initialData.age);
+
     weightController = TextEditingController(text: widget.initialData.weight);
+
     heightController = TextEditingController(text: widget.initialData.height);
   }
 
@@ -68,17 +89,126 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
     super.dispose();
   }
 
-  void _saveProfile() {
-    setState(() {
-      isEditing = false;
-    });
+  // Opens gallery and uploads selected profile picture.
+  Future<void> _pickProfilePhoto() async {
+    if (_isUploadingPhoto || _isPickingPhoto) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Profile updated successfully')),
-    );
+    try {
+      setState(() {
+        _isPickingPhoto = true;
+      });
+
+      debugPrint('Opening image gallery...');
+
+      final XFile? pickedFile = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+        maxWidth: 1200,
+        maxHeight: 1200,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _isPickingPhoto = false;
+      });
+
+      if (pickedFile == null) {
+        debugPrint('No image selected.');
+        return;
+      }
+
+      final imageFile = File(pickedFile.path);
+
+      if (!await imageFile.exists()) {
+        throw Exception('Selected image file does not exist.');
+      }
+
+      setState(() {
+        _isUploadingPhoto = true;
+      });
+
+      debugPrint('Uploading profile image...');
+
+      final imageUrl = await UserProfileService.instance.uploadProfilePhoto(
+        imageFile,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _selectedPhotoUrl = imageUrl;
+        _isUploadingPhoto = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Profile picture updated successfully!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+
+      debugPrint('Profile image uploaded successfully.');
+    } catch (e, stackTrace) {
+      debugPrint('Profile image error: $e');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (!mounted) return;
+
+      setState(() {
+        _isPickingPhoto = false;
+        _isUploadingPhoto = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update profile picture: $e'),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveProfile() async {
+    try {
+      await UserProfileService.instance.updateProfile(
+        username: usernameController.text,
+        email: emailController.text,
+        gender: genderController.text,
+        ageText: ageController.text,
+        weightText: weightController.text,
+        heightText: heightController.text,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        isEditing = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile updated successfully')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not update profile: $e')));
+    }
   }
 
   void _navigateBack() {
+    if (_isUploadingPhoto || _isPickingPhoto) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please wait until the operation finishes.'),
+        ),
+      );
+      return;
+    }
+
     Navigator.pop(
       context,
       MyProfileData(
@@ -92,7 +222,101 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
         age: ageController.text.trim(),
         weight: weightController.text.trim(),
         height: heightController.text.trim(),
+        photoUrl: _selectedPhotoUrl,
       ),
+    );
+  }
+
+  Widget _buildProfileAvatar() {
+    return GestureDetector(
+      // Entire circular avatar opens gallery.
+      onTap: (_isUploadingPhoto || _isPickingPhoto) ? null : _pickProfilePhoto,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 78,
+        height: 78,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 66,
+              height: 66,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.background,
+              ),
+              padding: const EdgeInsets.all(2),
+              child: ClipOval(
+                child: _isUploadingPhoto
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primaryBlue,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : (_selectedPhotoUrl != null &&
+                          _selectedPhotoUrl!.isNotEmpty)
+                    ? Image.network(
+                        _selectedPhotoUrl!,
+                        key: ValueKey(_selectedPhotoUrl),
+                        width: 66,
+                        height: 66,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          return _defaultAvatar();
+                        },
+                      )
+                    : Image.asset(
+                        'assets/images/avatars/profile.png',
+                        width: 66,
+                        height: 66,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          return _defaultAvatar();
+                        },
+                      ),
+              ),
+            ),
+
+            // Photo edit icon.
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: Container(
+                width: 23,
+                height: 23,
+                decoration: BoxDecoration(
+                  color: AppColors.primaryBlue,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.background, width: 1.5),
+                ),
+                child: const Icon(
+                  Icons.camera_alt,
+                  color: Colors.white,
+                  size: 12,
+                ),
+              ),
+            ),
+
+            if (_isPickingPhoto)
+              const Positioned.fill(
+                child: Center(
+                  child: CircularProgressIndicator(
+                    color: AppColors.primaryBlue,
+                    strokeWidth: 2,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _defaultAvatar() {
+    return const CircleAvatar(
+      backgroundColor: AppColors.cardSecondary,
+      child: Icon(Icons.person, color: Colors.white, size: 30),
     );
   }
 
@@ -113,12 +337,10 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
             physics: const BouncingScrollPhysics(),
             child: Column(
               children: [
-                // Top Banner with cutout avatar + overlay header
                 _buildTopBanner(context),
 
                 const SizedBox(height: 30),
 
-                // Profile Fields + Optional Update Button
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   child: Column(
@@ -127,35 +349,47 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                         controller: usernameController,
                         hint: 'Username',
                       ),
+
                       const SizedBox(height: 12),
+
                       _buildProfileField(
                         controller: emailController,
                         hint: 'Email',
                         keyboardType: TextInputType.emailAddress,
                       ),
+
                       const SizedBox(height: 12),
+
                       _buildProfileField(
                         controller: genderController,
                         hint: 'Gender',
                       ),
+
                       const SizedBox(height: 12),
+
                       _buildProfileField(
                         controller: ageController,
                         hint: 'Age',
                         keyboardType: TextInputType.number,
                       ),
+
                       const SizedBox(height: 12),
+
                       _buildProfileField(
                         controller: weightController,
                         hint: 'Weight',
                       ),
+
                       const SizedBox(height: 12),
+
                       _buildProfileField(
                         controller: heightController,
                         hint: 'Height',
                       ),
+
                       if (isEditing) ...[
                         const SizedBox(height: 26),
+
                         SizedBox(
                           width: double.infinity,
                           height: 48,
@@ -179,6 +413,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                           ),
                         ),
                       ],
+
                       const SizedBox(height: 24),
                     ],
                   ),
@@ -198,7 +433,6 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
       clipBehavior: Clip.none,
       alignment: Alignment.bottomCenter,
       children: [
-        // Banner image with transparent bottom arch cutout
         Padding(
           padding: EdgeInsets.only(top: topPad > 0 ? topPad * 0.4 : 0),
           child: AspectRatio(
@@ -214,7 +448,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           ),
         ),
 
-        // Subtle top gradient for header readability
+        // Header gradient.
         Positioned(
           top: 0,
           left: 0,
@@ -234,7 +468,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           ),
         ),
 
-        // Header Row (< My Profile + Top-Right Edit Button)
+        // Header row.
         Positioned(
           top: topPad + 10,
           left: 14,
@@ -253,7 +487,9 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                   ),
                 ),
               ),
+
               const SizedBox(width: 8),
+
               const Text(
                 'My Profile',
                 style: TextStyle(
@@ -263,13 +499,17 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
                   fontFamily: 'Merriweather Sans',
                 ),
               ),
+
               const Spacer(),
+
               GestureDetector(
-                onTap: () {
-                  setState(() {
-                    isEditing = !isEditing;
-                  });
-                },
+                onTap: (_isUploadingPhoto || _isPickingPhoto)
+                    ? null
+                    : () {
+                        setState(() {
+                          isEditing = !isEditing;
+                        });
+                      },
                 child: Container(
                   width: 30,
                   height: 30,
@@ -288,7 +528,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           ),
         ),
 
-        // Blue edit badge on banner bottom-right in Edit mode
+        // Cover photo edit badge.
         if (isEditing)
           Positioned(
             bottom: 8,
@@ -317,67 +557,8 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
             ),
           ),
 
-        // Circular Profile Avatar nested inside banner cutout
-        Positioned(
-          bottom: -16,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                width: 66,
-                height: 66,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.background,
-                ),
-                padding: const EdgeInsets.all(2),
-                child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/avatars/profile.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) {
-                      return const CircleAvatar(
-                        backgroundColor: AppColors.cardSecondary,
-                        child: Icon(Icons.person, color: Colors.white),
-                      );
-                    },
-                  ),
-                ),
-              ),
-              if (isEditing)
-                Positioned(
-                  right: -2,
-                  bottom: 0,
-                  child: GestureDetector(
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Profile photo change coming soon'),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryBlue,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.background,
-                          width: 1.5,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.edit_outlined,
-                        color: Colors.white,
-                        size: 12,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        // Clickable circular profile avatar.
+        Positioned(bottom: -16, child: _buildProfileAvatar()),
       ],
     );
   }

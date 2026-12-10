@@ -1,6 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import '../../features/member/my_workouts/models/workout_model.dart';
+import 'community_service.dart';
+import 'notification_service.dart';
+import 'workout_service.dart';
 
 class HomeUserData {
   final String displayName;
@@ -35,16 +39,22 @@ class DailyStatsData {
 }
 
 class FeaturedWorkoutData {
+  final String id;
   final String title;
+  final String description;
   final int exerciseCount;
   final int durationMinutes;
   final String imageAsset;
+  final List<WorkoutExercise>? exercises;
 
   const FeaturedWorkoutData({
+    this.id = 'flexibility_recovery',
     required this.title,
+    this.description = WorkoutSessionData.sessionDescription,
     required this.exerciseCount,
     required this.durationMinutes,
     required this.imageAsset,
+    this.exercises,
   });
 }
 
@@ -110,6 +120,13 @@ class HomeFirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     }
+
+    // Seed catalog, community leaderboard/challenges, and default notifications
+    await Future.wait([
+      WorkoutService.instance.ensureWorkoutsSeeded(),
+      CommunityService.instance.ensureCommunitySeeded(),
+      NotificationService.instance.ensureDefaultNotifications(),
+    ]);
   }
 
   Stream<HomeUserData> watchUserSummary() {
@@ -180,17 +197,16 @@ class HomeFirestoreService {
         .snapshots()
         .map((snap) {
           if (snap.docs.isEmpty) return defaultWorkout;
-          final data = snap.docs.first.data();
+          final doc = snap.docs.first;
+          final plan = WorkoutPlan.fromDoc(doc.id, doc.data());
           return FeaturedWorkoutData(
-            title: (data['title'] as String?) ?? defaultWorkout.title,
-            exerciseCount:
-                (data['exerciseCount'] as num?)?.toInt() ??
-                defaultWorkout.exerciseCount,
-            durationMinutes:
-                (data['durationMinutes'] as num?)?.toInt() ??
-                defaultWorkout.durationMinutes,
-            imageAsset:
-                (data['imageAsset'] as String?) ?? defaultWorkout.imageAsset,
+            id: plan.id,
+            title: plan.title,
+            description: plan.description,
+            exerciseCount: plan.exerciseCount,
+            durationMinutes: plan.durationMinutes,
+            imageAsset: plan.imagePath,
+            exercises: plan.exercises,
           );
         });
   }

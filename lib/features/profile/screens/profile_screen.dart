@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/firebase_auth_service.dart';
+import '../../../core/services/subscription_service.dart';
+import '../../../core/services/user_profile_service.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
 import '../../auth/login/login_screen.dart';
 import '../../member/progress/screens/progress_screen.dart';
@@ -29,6 +32,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void initState() {
     super.initState();
+
     final user = _authService.currentUser;
     final displayName = user?.displayName?.trim();
     final email = user?.email?.trim();
@@ -44,16 +48,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
       age: '22',
       weight: '78 kg',
       height: '5.8 feet',
+      photoUrl: user?.photoURL,
     );
   }
 
-  Future<void> _openMyProfile() async {
+  Future<void> _openMyProfile(MyProfileData currentData) async {
     final updated = await Navigator.push<MyProfileData>(
       context,
       MaterialPageRoute(
-        builder: (context) => MyProfileScreen(initialData: _profileData),
+        builder: (context) => MyProfileScreen(initialData: currentData),
       ),
     );
+
     if (updated != null && mounted) {
       setState(() {
         _profileData = updated;
@@ -61,20 +67,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _openEditGoal() async {
+  Future<void> _openEditGoal(String currentGoal) async {
     final updatedGoal = await Navigator.push<String>(
       context,
       MaterialPageRoute(
-        builder: (context) => EditGoalScreen(initialGoal: _selectedGoal),
+        builder: (context) => EditGoalScreen(initialGoal: currentGoal),
       ),
     );
+
     if (updatedGoal != null && mounted) {
       setState(() {
         _selectedGoal = updatedGoal;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Goal updated to $updatedGoal')),
-      );
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Goal updated to $updatedGoal')));
     }
   }
 
@@ -93,9 +101,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               decoration: BoxDecoration(
                 color: const Color(0xFF1C1C1E),
                 borderRadius: BorderRadius.circular(26),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.06),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -114,10 +120,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   const Text(
                     'Are you sure you want to logout this account?',
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 10.5,
-                    ),
+                    style: TextStyle(color: Colors.white70, fontSize: 10.5),
                   ),
                   const SizedBox(height: 24),
                   SizedBox(
@@ -181,7 +184,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _handleLogout() async {
     await _authService.signOut();
+
     if (!mounted) return;
+
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(builder: (context) => const LoginScreen()),
@@ -191,195 +196,242 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Column(
-            children: [
-              // Banner + Cutout Avatar
-              _buildTopBanner(context),
+    return StreamBuilder<UserProfileData>(
+      stream: UserProfileService.instance.watchUserProfile(),
+      builder: (context, profileSnap) {
+        final profile = profileSnap.data;
 
-              const SizedBox(height: 22),
+        final activeData = profile != null
+            ? MyProfileData(
+                username: profile.formattedHandle,
+                email: profile.email,
+                gender: profile.gender,
+                age: '${profile.age}',
+                weight: profile.formattedWeight,
+                height: profile.formattedHeight,
+                photoUrl: profile.photoUrl,
+              )
+            : _profileData;
 
-              // Username & Email
-              Text(
-                _profileData.username,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'Merriweather Sans',
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                _profileData.email,
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 10,
-                ),
-              ),
+        final activeGoal = profile?.goal ?? _selectedGoal;
+        final progressValue = '${profile?.progressPercent ?? 88}%';
+        final stepsValue = '${profile?.steps ?? 2477} Steps';
 
-              const SizedBox(height: 16),
+        return StreamBuilder<SubscriptionDetails>(
+          stream: SubscriptionService.instance.watchSubscription(),
+          builder: (context, subSnap) {
+            final isSubscribed =
+                subSnap.data?.isActive ??
+                profile?.subscriptionActive ??
+                _isSubscribed;
 
-              // Progress & Tracking Stats Row
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 42),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _buildStatPill(
-                        label: 'Progress',
-                        value: '88%',
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildStatPill(
-                        label: 'Tracking',
-                        value: '2477 Steps',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 18),
-
-              // Settings Card
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(18, 18, 16, 14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF18181A),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.04),
-                    ),
-                  ),
+            return Scaffold(
+              backgroundColor: AppColors.background,
+              body: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Setting',
-                        style: TextStyle(
+                      // Banner + updated profile avatar.
+                      _buildTopBanner(context, activeData.photoUrl),
+
+                      const SizedBox(height: 22),
+
+                      // Username & Email.
+                      Text(
+                        activeData.username,
+                        style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 16,
+                          fontSize: 15,
                           fontWeight: FontWeight.bold,
                           fontFamily: 'Merriweather Sans',
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      _buildSettingRow(
-                        title: 'My Profile',
-                        onTap: _openMyProfile,
+                      const SizedBox(height: 3),
+                      Text(
+                        activeData.email,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10,
+                        ),
                       ),
-                      _buildSettingRow(
-                        title: 'Edit Goal',
-                        tag: _selectedGoal,
-                        onTap: _openEditGoal,
-                      ),
-                      _buildSettingRow(
-                        title: 'Track Progress',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const ProgressScreen(
-                                title: 'Track Progress',
+
+                      const SizedBox(height: 16),
+
+                      // Progress & Tracking Stats Row.
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 42),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _buildStatPill(
+                                label: 'Progress',
+                                value: progressValue,
                               ),
                             ),
-                          );
-                        },
-                      ),
-                      _buildSettingRow(
-                        title: 'Notification',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const NotificationScreen(),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildStatPill(
+                                label: 'Tracking',
+                                value: stepsValue,
+                              ),
                             ),
-                          );
-                        },
+                          ],
+                        ),
                       ),
-                      _buildSettingRow(
-                        title: 'Subscription',
-                        tag: _isSubscribed ? 'Active' : null,
-                        onTap: () async {
-                          final result = await Navigator.push<bool>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => _isSubscribed
-                                  ? const SubscriptionDetailsScreen()
-                                  : const SubscriptionScreen(),
+
+                      const SizedBox(height: 18),
+
+                      // Settings Card.
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(18, 18, 16, 14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF18181A),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.04),
                             ),
-                          );
-                          if (result != null && mounted) {
-                            setState(() {
-                              _isSubscribed = result;
-                            });
-                          }
-                        },
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Setting',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Merriweather Sans',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+
+                              _buildSettingRow(
+                                title: 'My Profile',
+                                onTap: () => _openMyProfile(activeData),
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Edit Goal',
+                                tag: activeGoal,
+                                onTap: () => _openEditGoal(activeGoal),
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Track Progress',
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const ProgressScreen(
+                                            title: 'Track Progress',
+                                          ),
+                                    ),
+                                  );
+                                },
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Notification',
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const NotificationScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Subscription',
+                                tag: isSubscribed ? 'Active' : null,
+                                onTap: () async {
+                                  final result = await Navigator.push<bool>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => isSubscribed
+                                          ? const SubscriptionDetailsScreen()
+                                          : const SubscriptionScreen(),
+                                    ),
+                                  );
+
+                                  if (result != null && mounted) {
+                                    setState(() {
+                                      _isSubscribed = result;
+                                    });
+                                  }
+                                },
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Change Password',
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const ChangePasswordScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Privacy Policy',
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const PrivacyPolicyScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Terms & Condition',
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const TermsConditionScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
+
+                              _buildSettingRow(
+                                title: 'Logout',
+                                onTap: _showLogoutDialog,
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      _buildSettingRow(
-                        title: 'Change Password',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const ChangePasswordScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      _buildSettingRow(
-                        title: 'Privacy Policy',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const PrivacyPolicyScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      _buildSettingRow(
-                        title: 'Terms & Condition',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  const TermsConditionScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      _buildSettingRow(
-                        title: 'Logout',
-                        onTap: _showLogoutDialog,
-                      ),
+
+                      const SizedBox(height: 18),
                     ],
                   ),
                 ),
               ),
-
-              const SizedBox(height: 18),
-            ],
-          ),
-        ),
-      ),
-      bottomNavigationBar: const AppBottomNav(currentIndex: 3),
+              bottomNavigationBar: const AppBottomNav(currentIndex: 3),
+            );
+          },
+        );
+      },
     );
   }
 
-  Widget _buildTopBanner(BuildContext context) {
+  Widget _buildTopBanner(BuildContext context, String? photoUrl) {
     final topPad = MediaQuery.of(context).padding.top;
 
     return Stack(
@@ -400,6 +452,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ),
+
+        // Updated circular profile picture.
         Positioned(
           bottom: -14,
           child: Container(
@@ -411,16 +465,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             padding: const EdgeInsets.all(2),
             child: ClipOval(
-              child: Image.asset(
-                'assets/images/avatars/profile.png',
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return const CircleAvatar(
-                    backgroundColor: AppColors.cardSecondary,
-                    child: Icon(Icons.person, color: Colors.white),
-                  );
-                },
-              ),
+              child: (photoUrl != null && photoUrl.isNotEmpty)
+                  ? Image.network(
+                      photoUrl,
+                      key: ValueKey(photoUrl),
+                      width: 62,
+                      height: 62,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        return const CircleAvatar(
+                          backgroundColor: AppColors.cardSecondary,
+                          child: Icon(Icons.person, color: Colors.white),
+                        );
+                      },
+                    )
+                  : Image.asset(
+                      'assets/images/avatars/profile.png',
+                      width: 62,
+                      height: 62,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        return const CircleAvatar(
+                          backgroundColor: AppColors.cardSecondary,
+                          child: Icon(Icons.person, color: Colors.white),
+                        );
+                      },
+                    ),
             ),
           ),
         ),
@@ -428,27 +498,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildStatPill({
-    required String label,
-    required String value,
-  }) {
+  Widget _buildStatPill({required String label, required String value}) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
       decoration: BoxDecoration(
         color: const Color(0xFF19191B),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.04),
-        ),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.04)),
       ),
       child: Column(
         children: [
           Text(
             label,
-            style: const TextStyle(
-              color: Colors.white60,
-              fontSize: 9.5,
-            ),
+            style: const TextStyle(color: Colors.white60, fontSize: 9.5),
           ),
           const SizedBox(height: 3),
           Text(
@@ -496,11 +558,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ],
             const Spacer(),
-            const Icon(
-              Icons.chevron_right,
-              color: Colors.white70,
-              size: 18,
-            ),
+            const Icon(Icons.chevron_right, color: Colors.white70, size: 18),
           ],
         ),
       ),

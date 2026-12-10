@@ -447,7 +447,15 @@ class _HomeScreenState extends State<HomeScreen> {
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (context) => const WorkoutOverviewScreen(),
+                builder: (context) => WorkoutOverviewScreen(
+                  workoutId: workout.id,
+                  title: workout.title.replaceAll('\n', ' '),
+                  description: workout.description,
+                  bannerImage: workout.imageAsset,
+                  duration: '${workout.durationMinutes} Mints',
+                  exerciseCount: '${workout.exerciseCount} Exercise',
+                  exercises: workout.exercises,
+                ),
               ),
             );
           },
