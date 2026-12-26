@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+﻿import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -391,6 +391,14 @@ class WorkoutService {
 
     try {
       final userSnap = await userRef.get();
+      final profileData = userSnap.data() ?? {};
+
+      final storedPhotoUrl =
+          (profileData['photoUrl'] as String?)?.trim() ?? '';
+      final photoUrl = storedPhotoUrl.isNotEmpty
+          ? storedPhotoUrl
+          : (user.photoURL ?? '').trim();
+
       final currentProgress =
           (userSnap.data()?['progressPercent'] as num?)?.toInt() ?? 45;
       final nextProgress = (currentProgress + 5).clamp(0, 100);
@@ -450,6 +458,7 @@ class WorkoutService {
         {
           'uid': user.uid,
           'username': rawName,
+          if (photoUrl.isNotEmpty) 'photoUrl': photoUrl,
           'points': FieldValue.increment(pointsEarned),
           'updatedAt': FieldValue.serverTimestamp(),
         },
@@ -472,3 +481,4 @@ class WorkoutService {
     }
   }
 }
+

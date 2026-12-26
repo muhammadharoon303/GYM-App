@@ -6,10 +6,7 @@ import 'workout_overview_screen.dart';
 class AllWorkoutsScreen extends StatefulWidget {
   final bool showBottomNav;
 
-  const AllWorkoutsScreen({
-    super.key,
-    this.showBottomNav = false,
-  });
+  const AllWorkoutsScreen({super.key, this.showBottomNav = false});
 
   @override
   State<AllWorkoutsScreen> createState() => _AllWorkoutsScreenState();
@@ -62,7 +59,8 @@ class _AllWorkoutsScreenState extends State<AllWorkoutsScreen> {
                   stream: WorkoutService.instance.watchAllWorkouts(),
                   builder: (context, snapshot) {
                     final allWorkouts =
-                        snapshot.data ?? WorkoutService.defaultCatalog
+                        snapshot.data ??
+                        WorkoutService.defaultCatalog
                             .where((w) => !w.featured)
                             .toList();
                     final filtered = allWorkouts
@@ -97,8 +95,9 @@ class _AllWorkoutsScreenState extends State<AllWorkoutsScreen> {
           ),
         ),
       ),
-      bottomNavigationBar:
-          widget.showBottomNav ? const AppBottomNav(currentIndex: 1) : null,
+      bottomNavigationBar: widget.showBottomNav
+          ? const AppBottomNav(currentIndex: 1)
+          : null,
     );
   }
 

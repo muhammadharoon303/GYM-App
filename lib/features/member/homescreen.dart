@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../../core/services/home_firestore_service.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../notifications/screens/notification_screen.dart';
@@ -127,6 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
       stream: HomeFirestoreService.instance.watchUserSummary(),
       builder: (context, snapshot) {
         final userName = snapshot.data?.displayName ?? 'Ali Khan';
+        final photoUrl = (snapshot.data?.photoUrl ?? '').trim();
 
         return Row(
           children: [
@@ -149,13 +150,27 @@ class _HomeScreenState extends State<HomeScreen> {
                       border: Border.all(color: blueColor, width: 2),
                     ),
                     child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/avatars/profile.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          return const Icon(Icons.person, color: Colors.white);
-                        },
-                      ),
+                      child: photoUrl.isNotEmpty
+                          ? Image.network(
+                              photoUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) {
+                                return Image.asset(
+                                  'assets/images/avatars/profile.png',
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return const Icon(Icons.person, color: Colors.white);
+                                  },
+                                );
+                              },
+                            )
+                          : Image.asset(
+                              'assets/images/avatars/profile.png',
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) {
+                                return const Icon(Icons.person, color: Colors.white);
+                              },
+                            ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -561,7 +576,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const SizedBox(height: 3),
 
                       Text(
-                        "You're making serious progress —\n"
+                        "You're making serious progress â€”\n"
                         "further than $progressPercent% of users!",
                         style: const TextStyle(
                           color: Colors.white70,
@@ -585,3 +600,4 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+
