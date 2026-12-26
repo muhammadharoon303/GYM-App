@@ -1,6 +1,7 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+﻿import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+
 import '../../features/member/my_workouts/models/workout_model.dart';
 import 'community_service.dart';
 import 'notification_service.dart';
@@ -9,10 +10,12 @@ import 'workout_service.dart';
 class HomeUserData {
   final String displayName;
   final int progressPercent;
+  final String photoUrl;
 
   const HomeUserData({
     required this.displayName,
     required this.progressPercent,
+    this.photoUrl = '',
   });
 }
 
@@ -30,7 +33,9 @@ class DailyStatsData {
   String get formattedSteps {
     if (steps >= 1000) {
       final k = (steps / 1000).toStringAsFixed(1);
-      return k.endsWith('.0') ? '${k.substring(0, k.length - 2)}k' : '${k}k';
+      return k.endsWith('.0')
+          ? '${k.substring(0, k.length - 2)}k'
+          : '${k}k';
     }
     return '$steps';
   }
@@ -58,14 +63,14 @@ class FeaturedWorkoutData {
   });
 }
 
-/// Firestore backend service for HomeScreen data (user header, daily stats,
-/// featured workout, and progress summary).
 class HomeFirestoreService {
   HomeFirestoreService._();
 
-  static final HomeFirestoreService instance = HomeFirestoreService._();
+  static final HomeFirestoreService instance =
+      HomeFirestoreService._();
 
-  static const FeaturedWorkoutData defaultWorkout = FeaturedWorkoutData(
+  static const FeaturedWorkoutData defaultWorkout =
+      FeaturedWorkoutData(
     title: 'Flexibility +\nRecovery',
     exerciseCount: 12,
     durationMinutes: 58,
@@ -86,20 +91,20 @@ class HomeFirestoreService {
     return '$y-$m-$d';
   }
 
-  /// Ensures the signed-in user has a profile document and today's stats
-  /// document in Firestore so HomeScreen always has live documents to stream.
   Future<void> ensureHomeDataInitialized() async {
     final user = _currentUser;
     if (user == null) return;
 
     final userRef = _db.collection('users').doc(user.uid);
     final userSnap = await userRef.get();
+
     if (!userSnap.exists) {
       await userRef.set({
         'displayName': user.displayName?.trim().isNotEmpty == true
             ? user.displayName!.trim()
             : 'Member',
         'email': user.email ?? '',
+        'photoUrl': user.photoURL ?? '',
         'progressPercent': 45,
         'completedWorkouts': 0,
         'steps': 0,
@@ -109,8 +114,11 @@ class HomeFirestoreService {
     }
 
     final todayKey = formatDateKey(DateTime.now());
-    final todayRef = userRef.collection('daily_stats').doc(todayKey);
+    final todayRef =
+        userRef.collection('daily_stats').doc(todayKey);
+
     final todaySnap = await todayRef.get();
+
     if (!todaySnap.exists) {
       await todayRef.set({
         'date': todayKey,
@@ -121,7 +129,6 @@ class HomeFirestoreService {
       }, SetOptions(merge: true));
     }
 
-    // Seed catalog, community leaderboard/challenges, and default notifications
     await Future.wait([
       WorkoutService.instance.ensureWorkoutsSeeded(),
       CommunityService.instance.ensureCommunitySeeded(),
@@ -131,32 +138,59 @@ class HomeFirestoreService {
 
   Stream<HomeUserData> watchUserSummary() {
     final user = _currentUser;
-    final fallbackName = (user?.displayName?.trim().isNotEmpty == true)
-        ? user!.displayName!.trim()
-        : 'Ali Khan';
+
+    final fallbackName =
+        user?.displayName?.trim().isNotEmpty == true
+            ? user!.displayName!.trim()
+            : 'Ali Khan';
 
     if (!_isFirebaseReady || user == null) {
       return Stream.value(
-        HomeUserData(displayName: fallbackName, progressPercent: 45),
+        HomeUserData(
+          displayName: fallbackName,
+          progressPercent: 45,
+          photoUrl: user?.photoURL ?? '',
+        ),
       );
     }
 
     return _db.collection('users').doc(user.uid).snapshots().map((snap) {
       final data = snap.data();
+
       final name = (data?['displayName'] as String?)?.trim();
-      final progress = (data?['progressPercent'] as num?)?.toInt() ?? 45;
+
+      final progress =
+          (data?['progressPercent'] as num?)?.toInt() ?? 45;
+
+      final firestorePhoto =
+          (data?['photoUrl'] as String?)?.trim() ??
+          (data?['photoURL'] as String?)?.trim() ??
+          '';
+
+      final photo = firestorePhoto.isNotEmpty
+          ? firestorePhoto
+          : (user.photoURL ?? '');
+
       return HomeUserData(
-        displayName: (name != null && name.isNotEmpty) ? name : fallbackName,
+        displayName: name != null && name.isNotEmpty
+            ? name
+            : fallbackName,
         progressPercent: progress.clamp(0, 100),
+        photoUrl: photo,
       );
     });
   }
 
   Stream<DailyStatsData> watchDailyStats(String dateKey) {
     final user = _currentUser;
+
     if (!_isFirebaseReady || user == null) {
       return Stream.value(
-        const DailyStatsData(completedWorkouts: 0, steps: 0, calories: 0),
+        const DailyStatsData(
+          completedWorkouts: 0,
+          steps: 0,
+          calories: 0,
+        ),
       );
     }
 
@@ -167,25 +201,28 @@ class HomeFirestoreService {
         .doc(dateKey)
         .snapshots()
         .map((snap) {
-          final data = snap.data();
-          if (data == null) {
-            return const DailyStatsData(
-              completedWorkouts: 0,
-              steps: 0,
-              calories: 0,
-            );
-          }
-          return DailyStatsData(
-            completedWorkouts:
-                (data['completedWorkouts'] as num?)?.toInt() ?? 0,
-            steps: (data['steps'] as num?)?.toInt() ?? 0,
-            calories: (data['calories'] as num?)?.toInt() ?? 0,
-          );
-        });
+      final data = snap.data();
+
+      if (data == null) {
+        return const DailyStatsData(
+          completedWorkouts: 0,
+          steps: 0,
+          calories: 0,
+        );
+      }
+
+      return DailyStatsData(
+        completedWorkouts:
+            (data['completedWorkouts'] as num?)?.toInt() ?? 0,
+        steps: (data['steps'] as num?)?.toInt() ?? 0,
+        calories: (data['calories'] as num?)?.toInt() ?? 0,
+      );
+    });
   }
 
   Stream<FeaturedWorkoutData> watchFeaturedWorkout() {
     final user = _currentUser;
+
     if (!_isFirebaseReady || user == null) {
       return Stream.value(defaultWorkout);
     }
@@ -196,18 +233,20 @@ class HomeFirestoreService {
         .limit(1)
         .snapshots()
         .map((snap) {
-          if (snap.docs.isEmpty) return defaultWorkout;
-          final doc = snap.docs.first;
-          final plan = WorkoutPlan.fromDoc(doc.id, doc.data());
-          return FeaturedWorkoutData(
-            id: plan.id,
-            title: plan.title,
-            description: plan.description,
-            exerciseCount: plan.exerciseCount,
-            durationMinutes: plan.durationMinutes,
-            imageAsset: plan.imagePath,
-            exercises: plan.exercises,
-          );
-        });
+      if (snap.docs.isEmpty) return defaultWorkout;
+
+      final doc = snap.docs.first;
+      final plan = WorkoutPlan.fromDoc(doc.id, doc.data());
+
+      return FeaturedWorkoutData(
+        id: plan.id,
+        title: plan.title,
+        description: plan.description,
+        exerciseCount: plan.exerciseCount,
+        durationMinutes: plan.durationMinutes,
+        imageAsset: plan.imagePath,
+        exercises: plan.exercises,
+      );
+    });
   }
 }

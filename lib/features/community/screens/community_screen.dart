@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/community_service.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
@@ -7,10 +7,7 @@ import 'challenge_detail_screen.dart';
 class CommunityScreen extends StatefulWidget {
   final int initialTabIndex; // 0 = Leaderboard, 1 = Challenges
 
-  const CommunityScreen({
-    super.key,
-    this.initialTabIndex = 0,
-  });
+  const CommunityScreen({super.key, this.initialTabIndex = 0});
 
   @override
   State<CommunityScreen> createState() => _CommunityScreenState();
@@ -119,12 +116,66 @@ class _CommunityScreenState extends State<CommunityScreen> {
     return StreamBuilder<LeaderboardSnapshot>(
       stream: CommunityService.instance.watchLeaderboard(),
       builder: (context, snapshot) {
-        final lb = snapshot.data ?? LeaderboardSnapshot.fallback();
+        final lb = snapshot.data ?? LeaderboardSnapshot.empty();
+        if (snapshot.hasError) {
+          return const Center(
+            child: Text(
+              'Unable to load leaderboard. Please try again.',
+              style: TextStyle(color: Colors.white70),
+            ),
+          );
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
+        }
+
         final entries = lb.entries;
+
+        if (entries.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.leaderboard_outlined,
+                    size: 54,
+                    color: Colors.white.withValues(alpha: 0.45),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'No leaderboard users yet',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Complete workouts or challenges to earn points and appear here.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         final first = entries.isNotEmpty ? entries[0] : null;
         final second = entries.length > 1 ? entries[1] : null;
         final third = entries.length > 2 ? entries[2] : null;
-        final rest = entries.length > 3 ? entries.sublist(3) : const <LeaderboardEntry>[];
+        final rest = entries.length > 3
+            ? entries.sublist(3)
+            : const <LeaderboardEntry>[];
 
         return SingleChildScrollView(
           physics: const BouncingScrollPhysics(),
@@ -164,7 +215,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   Expanded(
                     child: _buildPodiumUser(
                       rank: second?.rankLabel ?? '2nd',
-                      username: second?.username ?? '@Username',
+                      username: second?.username ?? '',
+                      photoUrl: second?.photoUrl ?? '',
                       points: second?.pointsLabel ?? '0 Points',
                       avatarSize: 56,
                       ringColor: const Color(0xFFE7B6A8),
@@ -183,7 +235,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         const SizedBox(height: 2),
                         _buildPodiumUser(
                           rank: first?.rankLabel ?? '1st',
-                          username: first?.username ?? '@alikhan',
+                          username: first?.username ?? '',
+                          photoUrl: first?.photoUrl ?? '',
                           points: first?.pointsLabel ?? '0 Points',
                           avatarSize: 82,
                           ringColor: AppColors.primaryBlue,
@@ -197,7 +250,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   Expanded(
                     child: _buildPodiumUser(
                       rank: third?.rankLabel ?? '3rd',
-                      username: third?.username ?? '@Username',
+                      username: third?.username ?? '',
+                      photoUrl: third?.photoUrl ?? '',
                       points: third?.pointsLabel ?? '0 Points',
                       avatarSize: 56,
                       ringColor: const Color(0xFFC8CEB2),
@@ -214,7 +268,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ...rest.map((entry) {
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
                     color: entry.isCurrentUser
                         ? const Color(0xFF162230)
@@ -239,16 +296,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           ),
                         ),
                       ),
-                      ClipOval(
-                        child: SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: Image.asset(
-                            'assets/images/avatars/profile.png',
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
+                      _buildAvatar(entry.photoUrl, 28),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -278,10 +326,39 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  Widget _buildAvatar(String? photoUrl, double size) {
+    final url = photoUrl?.trim() ?? '';
+
+    if (url.isEmpty) {
+      return Image.asset(
+        'assets/images/avatars/profile.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+      );
+    }
+
+    return Image.network(
+      url,
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) {
+        return Image.asset(
+          'assets/images/avatars/profile.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        );
+      },
+    );
+  }
+
   Widget _buildPodiumUser({
     required String rank,
     required String username,
     required String points,
+    String photoUrl = '',
     required double avatarSize,
     required Color ringColor,
     required Color badgeColor,
@@ -302,12 +379,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 shape: BoxShape.circle,
                 border: Border.all(color: ringColor, width: isFirst ? 2.5 : 2),
               ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/avatars/profile.png',
-                  fit: BoxFit.cover,
-                ),
-              ),
+              child: ClipOval(child: _buildAvatar(photoUrl, avatarSize)),
             ),
             Positioned(
               bottom: -8,
@@ -335,10 +407,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         const SizedBox(height: 14),
         Text(
           username,
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 9.5,
-          ),
+          style: const TextStyle(color: Colors.white70, fontSize: 9.5),
         ),
         const SizedBox(height: 3),
         Text(
@@ -419,7 +488,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                 end: Alignment.centerRight,
                                 colors: [
                                   const Color(0xFF1F1F21),
-                                  const Color(0xFF1F1F21).withValues(alpha: 0.78),
+                                  const Color(
+                                    0xFF1F1F21,
+                                  ).withValues(alpha: 0.78),
                                   Colors.transparent,
                                 ],
                                 stops: const [0.0, 0.42, 0.85],
@@ -514,3 +585,4 @@ class _CrownPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
+

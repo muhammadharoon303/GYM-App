@@ -36,7 +36,7 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: CommunityScreen()));
     expect(find.text('Community'), findsOneWidget);
-    expect(find.text('Your Score: 220'), findsOneWidget);
+    expect(find.text('Leaderboard'), findsOneWidget);
 
     await tester.tap(find.text('Challenge'));
     await tester.pump();

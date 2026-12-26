@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+﻿import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +10,7 @@ class LeaderboardEntry {
   final String uid;
   final int rankNumber;
   final String username;
+  final String photoUrl;
   final int points;
   final bool isCurrentUser;
 
@@ -18,6 +19,7 @@ class LeaderboardEntry {
     required this.rankNumber,
     required this.username,
     required this.points,
+    this.photoUrl = '',
     this.isCurrentUser = false,
   });
 
@@ -50,54 +52,11 @@ class LeaderboardSnapshot {
     required this.currentUserRank,
   });
 
-  static LeaderboardSnapshot fallback() {
+  static LeaderboardSnapshot empty() {
     return const LeaderboardSnapshot(
-      currentUserScore: 220,
-      currentUserRank: '27th',
-      entries: [
-        LeaderboardEntry(
-          uid: 'seed_1',
-          rankNumber: 1,
-          username: '@alikhan',
-          points: 400,
-        ),
-        LeaderboardEntry(
-          uid: 'seed_2',
-          rankNumber: 2,
-          username: '@Username',
-          points: 390,
-        ),
-        LeaderboardEntry(
-          uid: 'seed_3',
-          rankNumber: 3,
-          username: '@Username',
-          points: 370,
-        ),
-        LeaderboardEntry(
-          uid: 'seed_4',
-          rankNumber: 4,
-          username: '@username',
-          points: 360,
-        ),
-        LeaderboardEntry(
-          uid: 'seed_5',
-          rankNumber: 5,
-          username: '@username',
-          points: 320,
-        ),
-        LeaderboardEntry(
-          uid: 'seed_6',
-          rankNumber: 6,
-          username: '@username',
-          points: 320,
-        ),
-        LeaderboardEntry(
-          uid: 'seed_7',
-          rankNumber: 7,
-          username: '@username',
-          points: 310,
-        ),
-      ],
+      currentUserScore: 0,
+      currentUserRank: '—',
+      entries: [],
     );
   }
 }
@@ -275,37 +234,38 @@ class CommunityService {
 
     try {
       final lbCol = _db.collection('leaderboard');
-      final lbSnap = await lbCol.limit(1).get();
-      if (lbSnap.docs.isEmpty) {
-        final batch = _db.batch();
-        for (final entry in LeaderboardSnapshot.fallback().entries) {
-          batch.set(lbCol.doc(entry.uid), {
-            'uid': entry.uid,
-            'username': entry.username,
-            'points': entry.points,
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-        }
-        await batch.commit();
-      }
 
-      // Ensure current user exists on leaderboard
+
+      // Keep current user's leaderboard profile synchronized.
       final myLbRef = lbCol.doc(user.uid);
-      final myLbSnap = await myLbRef.get();
-      if (!myLbSnap.exists) {
-        final rawName = user.displayName?.trim() ?? '';
-        final handle = rawName.isNotEmpty
-            ? (rawName.startsWith('@')
+      final profileSnap = await _db.collection('users').doc(user.uid).get();
+      final profileData = profileSnap.data() ?? {};
+
+      final rawName = user.displayName?.trim() ?? '';
+      final generatedHandle = rawName.isNotEmpty
+          ? (rawName.startsWith('@')
                 ? rawName
                 : '@${rawName.toLowerCase().replaceAll(RegExp(r'\s+'), '')}')
-            : '@member';
-        await myLbRef.set({
-          'uid': user.uid,
-          'username': handle,
-          'points': 0,
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      }
+          : '@member';
+
+      final storedName = (profileData['username'] as String?)?.trim() ?? '';
+      final handle = storedName.isNotEmpty ? storedName : generatedHandle;
+
+      final storedPhoto =
+          (profileData['photoUrl'] as String?)?.trim() ??
+          (profileData['photoURL'] as String?)?.trim() ??
+          '';
+
+      final photoUrl = storedPhoto.isNotEmpty
+          ? storedPhoto
+          : (user.photoURL ?? '');
+
+      await myLbRef.set({
+        'uid': user.uid,
+        'username': handle,
+        'photoUrl': photoUrl,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
       final chCol = _db.collection('challenges');
       final chSnap = await chCol.limit(1).get();
@@ -324,11 +284,13 @@ class CommunityService {
             'imageAsset': ch.imagePath,
             'order': i,
             'days': ch.days
-                .map((d) => {
-                      'dayNumber': d.dayNumber,
-                      'title': d.title,
-                      'duration': d.duration,
-                    })
+                .map(
+                  (d) => {
+                    'dayNumber': d.dayNumber,
+                    'title': d.title,
+                    'duration': d.duration,
+                  },
+                )
                 .toList(),
           });
         }
@@ -339,8 +301,9 @@ class CommunityService {
 
   Stream<LeaderboardSnapshot> watchLeaderboard() {
     final user = _currentUser;
+
     if (user == null) {
-      return Stream.value(LeaderboardSnapshot.fallback());
+      return Stream.value(LeaderboardSnapshot.empty());
     }
 
     return _db
@@ -348,52 +311,73 @@ class CommunityService {
         .orderBy('points', descending: true)
         .snapshots()
         .map((snap) {
-      if (snap.docs.isEmpty) return LeaderboardSnapshot.fallback();
+          // Only accept records whose document ID matches a real UID.
+          // This also excludes old seed_ demo records.
+          final realDocs = snap.docs.where((doc) {
+            final data = doc.data();
+            final uid = data['uid'];
 
-      final entries = <LeaderboardEntry>[];
-      int myScore = 0;
-      String myRank = '${snap.docs.length}th';
+            return !doc.id.startsWith('seed_') &&
+                uid is String &&
+                uid.isNotEmpty &&
+                uid == doc.id;
+          }).toList();
 
-      for (int i = 0; i < snap.docs.length; i++) {
-        final doc = snap.docs[i];
-        final data = doc.data();
-        final points = (data['points'] as num?)?.toInt() ?? 0;
-        final username = (data['username'] as String?) ?? '@member';
-        final isMe = doc.id == user.uid;
+          if (realDocs.isEmpty) {
+            return LeaderboardSnapshot.empty();
+          }
 
-        final entry = LeaderboardEntry(
-          uid: doc.id,
-          rankNumber: i + 1,
-          username: username,
-          points: points,
-          isCurrentUser: isMe,
-        );
-        entries.add(entry);
+          final entries = <LeaderboardEntry>[];
+          int myScore = 0;
+          String myRank = '—';
 
-        if (isMe) {
-          myScore = points;
-          myRank = entry.rankLabel;
-        }
-      }
+          for (int i = 0; i < realDocs.length; i++) {
+            final doc = realDocs[i];
+            final data = doc.data();
 
-      return LeaderboardSnapshot(
-        entries: entries,
-        currentUserScore: myScore,
-        currentUserRank: myRank,
-      );
-    });
+            final points = (data['points'] as num?)?.toInt() ?? 0;
+            final username = (data['username'] as String?)?.trim();
+            final photoUrl =
+                (data['photoUrl'] as String?) ??
+                (data['photoURL'] as String?) ??
+                '';
+
+            final isMe = doc.id == user.uid;
+
+            final entry = LeaderboardEntry(
+              uid: doc.id,
+              rankNumber: i + 1,
+              username: username != null && username.isNotEmpty
+                  ? username
+                  : '@member',
+              points: points,
+              photoUrl: photoUrl,
+              isCurrentUser: isMe,
+            );
+
+            entries.add(entry);
+
+            if (isMe) {
+              myScore = points;
+              myRank = entry.rankLabel;
+            }
+          }
+
+          return LeaderboardSnapshot(
+            entries: entries,
+            currentUserScore: myScore,
+            currentUserRank: myRank,
+          );
+        });
   }
-
   Stream<List<ChallengeItem>> watchChallenges() {
     if (!_isFirebaseReady || _currentUser == null) {
       return Stream.value(defaultChallenges);
     }
 
-    return _db
-        .collection('challenges')
-        .orderBy('order')
-        .snapshots()
-        .map((snap) {
+    return _db.collection('challenges').orderBy('order').snapshots().map((
+      snap,
+    ) {
       if (snap.docs.isEmpty) return defaultChallenges;
       return snap.docs.map((doc) {
         final data = doc.data();
@@ -416,7 +400,8 @@ class CommunityService {
           minutes: (data['minutes'] as String?) ?? '28 Mints',
           totalPointsText: (data['totalPointsText'] as String?) ?? '400 Points',
           pointsPerDay: (data['pointsPerDay'] as num?)?.toInt() ?? 40,
-          imagePath: (data['imageAsset'] as String?) ??
+          imagePath:
+              (data['imageAsset'] as String?) ??
               'assets/images/workouts/squat_challenge.jpg',
           days: parsedDays.isNotEmpty
               ? parsedDays
@@ -441,13 +426,13 @@ class CommunityService {
         .doc(challengeId)
         .snapshots()
         .map((snap) {
-      final data = snap.data();
-      final raw = data?['dayProgress'] as Map<String, dynamic>?;
-      if (raw == null) return const {};
-      return raw.map(
-        (k, v) => MapEntry(k, (v as num).toDouble().clamp(0.0, 1.0)),
-      );
-    });
+          final data = snap.data();
+          final raw = data?['dayProgress'] as Map<String, dynamic>?;
+          if (raw == null) return const {};
+          return raw.map(
+            (k, v) => MapEntry(k, (v as num).toDouble().clamp(0.0, 1.0)),
+          );
+        });
   }
 
   Future<void> completeChallengeDay({
@@ -469,9 +454,17 @@ class CommunityService {
       final nextProgress = (currentProgress + 4).clamp(0, 100);
       final rawName =
           (userSnap.data()?['username'] as String?)?.trim() ??
-              (user.displayName?.trim().isNotEmpty == true
-                  ? '@${user.displayName!.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '')}'
-                  : '@member');
+          (user.displayName?.trim().isNotEmpty == true
+              ? '@${user.displayName!.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '')}'
+              : '@member');
+
+      final storedPhoto =
+          (userSnap.data()?['photoUrl'] as String?)?.trim() ??
+          (userSnap.data()?['photoURL'] as String?)?.trim() ??
+          '';
+      final photoUrl = storedPhoto.isNotEmpty
+          ? storedPhoto
+          : (user.photoURL ?? '');
 
       final batch = _db.batch();
 
@@ -485,42 +478,31 @@ class CommunityService {
         SetOptions(merge: true),
       );
 
-      batch.set(
-        userRef,
-        {
-          'uid': user.uid,
-          'completedWorkouts': FieldValue.increment(1),
-          'calories': FieldValue.increment(180),
-          'steps': FieldValue.increment(900),
-          'points': FieldValue.increment(pointsEarned),
-          'progressPercent': nextProgress,
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
+      batch.set(userRef, {
+        'uid': user.uid,
+        'completedWorkouts': FieldValue.increment(1),
+        'calories': FieldValue.increment(180),
+        'steps': FieldValue.increment(900),
+        'points': FieldValue.increment(pointsEarned),
+        'progressPercent': nextProgress,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
-      batch.set(
-        userRef.collection('daily_stats').doc(todayKey),
-        {
-          'date': todayKey,
-          'completedWorkouts': FieldValue.increment(1),
-          'calories': FieldValue.increment(180),
-          'steps': FieldValue.increment(900),
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
+      batch.set(userRef.collection('daily_stats').doc(todayKey), {
+        'date': todayKey,
+        'completedWorkouts': FieldValue.increment(1),
+        'calories': FieldValue.increment(180),
+        'steps': FieldValue.increment(900),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
-      batch.set(
-        _db.collection('leaderboard').doc(user.uid),
-        {
-          'uid': user.uid,
-          'username': rawName,
-          'points': FieldValue.increment(pointsEarned),
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
+      batch.set(_db.collection('leaderboard').doc(user.uid), {
+        'uid': user.uid,
+        'username': rawName,
+        'photoUrl': photoUrl,
+        'points': FieldValue.increment(pointsEarned),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
       await batch.commit();
 
@@ -533,3 +515,4 @@ class CommunityService {
     } catch (_) {}
   }
 }
+

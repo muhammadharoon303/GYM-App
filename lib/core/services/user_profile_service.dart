@@ -411,10 +411,10 @@ class UserProfileService extends ChangeNotifier {
       if (displayName.isNotEmpty) 'displayName': displayName,
       if (email.trim().isNotEmpty) 'email': email.trim(),
       if (gender.trim().isNotEmpty) 'gender': gender.trim(),
-      if (parsedAge != null) 'age': parsedAge,
-      if (parsedWeight != null) 'weight': parsedWeight,
+      'age': ?parsedAge,
+      'weight': ?parsedWeight,
       'weightUnit': parsedWeightUnit,
-      if (parsedHeight != null) 'height': parsedHeight,
+      'height': ?parsedHeight,
       'heightUnit': parsedHeightUnit,
       'updatedAt': FieldValue.serverTimestamp(),
     };

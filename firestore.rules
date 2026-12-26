@@ -169,11 +169,15 @@ service cloud.firestore {
       return hasOnlyAllowedFields([
           'prefix', 'message', 'isRead', 'type', 'createdAt'
         ]) &&
-        isValidOptionalString(data, 'prefix', 1, 120) &&
-        isValidOptionalString(data, 'message', 0, 500) &&
-        isValidOptionalBool(data, 'isRead') &&
+        data.prefix is string &&
+        data.prefix.size() >= 1 &&
+        data.prefix.size() <= 120 &&
+        data.message is string &&
+        data.message.size() >= 1 &&
+        data.message.size() <= 1000 &&
+        data.isRead is bool &&
         isValidOptionalString(data, 'type', 1, 50) &&
-        isValidOptionalTimestamp(data, 'createdAt');
+        data.createdAt is timestamp;
     }
 
     function isValidSubscription(data) {
@@ -202,9 +206,10 @@ service cloud.firestore {
     }
 
     function isValidLeaderboardEntry(data) {
-      return hasOnlyAllowedFields(['uid', 'username', 'points', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['uid', 'username', 'photoUrl', 'points', 'updatedAt']) &&
         isValidOptionalString(data, 'uid', 1, 128) &&
         isValidOptionalString(data, 'username', 1, 100) &&
+        isValidOptionalString(data, 'photoUrl', 0, 500) &&
         isValidOptionalNonNegInt(data, 'points', 10000000) &&
         isValidOptionalTimestamp(data, 'updatedAt');
     }
@@ -252,7 +257,11 @@ service cloud.firestore {
 
       match /notifications/{notificationId} {
         allow read: if isOwner(userId);
-        allow create, update: if isOwner(userId) &&
+        allow create: if isOwner(userId) &&
+          isValidNotification(request.resource.data);
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['prefix', 'message', 'type', 'createdAt']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
           isValidNotification(request.resource.data);
         allow delete: if isOwner(userId);
       }
@@ -302,3 +311,4 @@ service cloud.firestore {
     }
   }
 }
+
