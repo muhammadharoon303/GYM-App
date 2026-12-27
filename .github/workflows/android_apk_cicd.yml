@@ -1,15 +1,19 @@
-name: Build Android APK (CI/CD)
+
+name: PureMove Gym App - Android CI/CD
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
-    name: Analyze & Build Release APK
+    name: Analyze, Build, Sign and Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -19,29 +23,161 @@ jobs:
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
-          cache: 'gradle'
+          cache: gradle
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.4'
-          channel: 'stable'
+          channel: stable
           cache: true
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Run static analysis
+      - name: Run Flutter analysis
         run: flutter analyze --no-fatal-infos
 
-      - name: Build Release APK
+      - name: Prepare Android release signing
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "Missing required GitHub secret: $name"
+              exit 1
+            fi
+          done
+
+          KEYSTORE_PATH="$RUNNER_TEMP/puremove-release.jks"
+
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+
+          test -s "$KEYSTORE_PATH"
+
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build release APK
         run: flutter build apk --release
 
-      - name: Upload Release APK Artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: puremove-gym-app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        id: release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | tr -d '\r')
+          TAG="v${VERSION}"
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          if [ -z "$VERSION" ]; then
+            echo "Could not read application version."
+            exit 1
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Increment pubspec.yaml version for the next release."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          else
+            gh release create "$TAG" "$APK#PureMove Gym App APK" \
+              --title "PureMove Gym App $VERSION" \
+              --generate-notes \
+              --target "$GITHUB_SHA"
+
+            echo "created=true" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Firebase notification dependencies
+        if: steps.release.outputs.created == 'true'
+        run: python -m pip install google-auth requests
+
+      - name: Notify users about new version
+        if: steps.release.outputs.created == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          APP_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/v${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import requests
+
+          from google.auth.transport.requests import Request
+          from google.oauth2 import service_account
+
+          service_account_info = json.loads(
+              os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"]
+          )
+
+          project_id = service_account_info["project_id"]
+
+          credentials = service_account.Credentials.from_service_account_info(
+              service_account_info,
+              scopes=["https://www.googleapis.com/auth/firebase.messaging"],
+          )
+
+          credentials.refresh(Request())
+
+          version = os.environ["APP_VERSION"]
+          release_url = os.environ["RELEASE_URL"]
+
+          endpoint = (
+              f"https://fcm.googleapis.com/v1/projects/{project_id}"
+              "/messages:send"
+          )
+
+          message = {
+              "message": {
+                  "topic": "puremove_updates",
+                  "notification": {
+                      "title": "PureMove Gym App Update",
+                      "body": f"Version {version} is now available. Tap to learn more.",
+                  },
+                  "data": {
+                      "version": version,
+                      "release_url": release_url,
+                      "type": "app_update",
+                  },
+              }
+          }
+
+          response = requests.post(
+              endpoint,
+              headers={
+                  "Authorization": f"Bearer {credentials.token}",
+                  "Content-Type": "application/json",
+              },
+              json=message,
+              timeout=30,
+          )
+
+          response.raise_for_status()
+
+          print("Firebase update notification sent successfully.")
+          print(f"Version: {version}")
+          PY
