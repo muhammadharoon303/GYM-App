@@ -39,3 +39,4 @@ class GYMApp extends StatelessWidget {
     );
   }
 }
+// PureMove update notification test - version 1.0.2+3
