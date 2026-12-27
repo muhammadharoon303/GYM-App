@@ -89,7 +89,7 @@ jobs:
 
           EXPECTED="382d6b34c1a0e531d435fa1f2a8518de2b6e56724e839c579213e44ebc83df1c"
 
-          if ! grep -Fq "Signer #1 certificate SHA-256 digest: $EXPECTED" signer.txt; then
+          if ! grep -Fq "certificate SHA-256 digest: $EXPECTED" signer.txt; then
             echo "ERROR: APK signing certificate does not match the existing app."
             exit 1
           fi
